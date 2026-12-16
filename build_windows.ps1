@@ -4,7 +4,7 @@ python -m PyInstaller --noconfirm --clean --windowed --onedir --name ChartOrgani
 $appDir = "dist\ChartOrganizer"
 Copy-Item "README.md" -Destination (Join-Path $appDir "README.md") -Force
 $version = (python -c "from chartorganizer import __version__; print(__version__)" 2>$null)
-if (-not $version) { $version = '0.1.0' }
+if (-not $version) { throw 'Unable to determine the release version' }
 $archive = "dist\ChartOrganizer-$version-windows-x64.zip"
 Compress-Archive -Path "$appDir\*" -DestinationPath $archive -Force
 Write-Host "Built dist\ChartOrganizer\ChartOrganizer.exe"

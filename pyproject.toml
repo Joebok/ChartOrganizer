@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chartorganizer"
-version = "0.1.0"
+version = "0.2.0"
 description = "Build ordered sheet-music PDF playlists"
 requires-python = ">=3.13"
 dependencies = ["pypdf>=5.0,<6", "pypdfium2>=4.30,<6"]
