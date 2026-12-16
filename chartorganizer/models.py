@@ -62,6 +62,8 @@ class PlaylistEntry:
     song_id: int
     position: int = 0
     optimize_for_kindle: bool = True
+    source_position: int | None = field(default=None, compare=False, repr=False)
+    instrument_settings: dict[int, bool] = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass

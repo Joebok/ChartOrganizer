@@ -305,7 +305,10 @@ class Repository:
             if existing and (not playlist.id or existing["id"] != playlist.id) and not replace:
                 raise ValueError(f"A playlist named '{playlist.name}' already exists")
             saved_entry_settings = {}
+            settings_by_position = {}
             setting_instruments = {playlist.instrument_id}
+            for entry in playlist.entries:
+                setting_instruments.update(entry.instrument_settings)
             if playlist.id:
                 previous_entries = conn.execute("SELECT song_id,position FROM playlist_entries WHERE playlist_id=? ORDER BY position", (playlist.id,)).fetchall()
                 previous_settings = conn.execute("SELECT position,instrument_id,optimize_for_kindle FROM playlist_entry_instrument_settings WHERE playlist_id=?", (playlist.id,)).fetchall()
@@ -316,6 +319,7 @@ class Repository:
                     occurrence_by_position[row["position"]] = occurrence_counts.get(song_id, 0)
                     occurrence_counts[song_id] = occurrence_counts.get(song_id, 0) + 1
                 for row in previous_settings:
+                    settings_by_position[(row["instrument_id"], row["position"])] = bool(row["optimize_for_kindle"])
                     position = row["position"]
                     if position < len(previous_entries):
                         song_id = previous_entries[position]["song_id"]
@@ -338,11 +342,20 @@ class Repository:
                 occurrence = new_occurrences.get(entry.song_id, 0)
                 new_occurrences[entry.song_id] = occurrence + 1
                 for instrument_id in setting_instruments:
-                    value = saved_entry_settings.get((instrument_id, entry.song_id, occurrence),
-                                                     entry.optimize_for_kindle if instrument_id == playlist.instrument_id else True)
+                    if instrument_id == playlist.instrument_id:
+                        value = entry.optimize_for_kindle
+                    elif instrument_id in entry.instrument_settings:
+                        value = entry.instrument_settings[instrument_id]
+                    elif entry.source_position is not None:
+                        value = settings_by_position.get((instrument_id, entry.source_position), True)
+                    else:
+                        value = saved_entry_settings.get((instrument_id, entry.song_id, occurrence), True)
                     new_setting_rows.append((ident, position, instrument_id, int(value)))
             conn.executemany("INSERT INTO playlist_entry_instrument_settings(playlist_id,position,instrument_id,optimize_for_kindle) VALUES(?,?,?,?)", new_setting_rows)
-        return Playlist(ident, playlist.name, playlist.instrument_id, [PlaylistEntry(e.song_id, i, e.optimize_for_kindle) for i, e in enumerate(playlist.entries)], False)
+        for position, entry in enumerate(playlist.entries):
+            entry.source_position = position
+            entry.instrument_settings.clear()
+        return Playlist(ident, playlist.name, playlist.instrument_id, [PlaylistEntry(e.song_id, i, e.optimize_for_kindle, i) for i, e in enumerate(playlist.entries)], False)
 
     def playlists(self) -> list[str]:
         with self._connect() as conn:
@@ -354,7 +367,7 @@ class Repository:
             if not p:
                 return None
             rows = conn.execute("SELECT song_id,position,optimize_for_kindle FROM playlist_entries WHERE playlist_id=? ORDER BY position", (p["id"],)).fetchall()
-        return Playlist(p["id"], p["name"], p["instrument_id"], [PlaylistEntry(r["song_id"], r["position"], bool(r["optimize_for_kindle"])) for r in rows])
+        return Playlist(p["id"], p["name"], p["instrument_id"], [PlaylistEntry(r["song_id"], r["position"], bool(r["optimize_for_kindle"]), r["position"]) for r in rows])
 
     def duplicate_playlist(self, source_name: str, target_name: str) -> Playlist:
         source = self.load_playlist(source_name)
@@ -384,4 +397,7 @@ class Repository:
             rows = conn.execute("SELECT position,optimize_for_kindle FROM playlist_entry_instrument_settings WHERE playlist_id=? AND instrument_id=?",
                                 (playlist_id, instrument_id)).fetchall()
         settings = {row["position"]: bool(row["optimize_for_kindle"]) for row in rows}
-        return [PlaylistEntry(entry.song_id, i, settings.get(i, True)) for i, entry in enumerate(entries)]
+        return [PlaylistEntry(entry.song_id, i,
+                              entry.instrument_settings.get(instrument_id, settings.get(entry.source_position if entry.source_position is not None else i, True)),
+                              entry.source_position, entry.instrument_settings.copy())
+                for i, entry in enumerate(entries)]

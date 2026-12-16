@@ -76,6 +76,12 @@ class ChartOrganizerApp:
         left_scroll = ttk.Scrollbar(playlist_content, orient="vertical", command=self.playlist_list.yview)
         left_scroll.pack(side="right", fill="y")
         self.playlist_list.configure(yscrollcommand=left_scroll.set)
+        self._drag = None
+        self._drop_marker = tk.Frame(self.playlist_list, background="#2878c8", height=2)
+        self.playlist_list.bind("<ButtonPress-1>", self._drag_start)
+        self.playlist_list.bind("<B1-Motion>", self._drag_motion)
+        self.playlist_list.bind("<ButtonRelease-1>", self._drag_end)
+        self.playlist_list.bind("<Escape>", self._cancel_drag)
         left_controls = ttk.Frame(left)
         left_controls.pack(fill="x", pady=(6, 0))
         for text, command in (("Remove", self.remove_selected), ("Up", lambda: self.move_selected(-1)), ("Down", lambda: self.move_selected(1)), ("Parts…", self.edit_parts)):
@@ -370,8 +376,62 @@ class ChartOrganizerApp:
     def move_selected(self, delta: int):
         indexes = list(self.playlist_list.curselection())
         if indexes:
-            self.service.move(self.playlist, indexes[0], delta)
+            self._move_playlist_row(indexes[0], indexes[0] + delta)
+
+    def _move_playlist_row(self, index: int, target: int):
+        if self.service.move_to(self.playlist, index, target):
             self._refresh_song_lists()
+            self.playlist_list.selection_clear(0, tk.END)
+            self.playlist_list.selection_set(target)
+            self.playlist_list.selection_anchor(target)
+            self.playlist_list.activate(target)
+            self.playlist_list.see(target)
+
+    def _drag_start(self, event):
+        self._drag = None
+        index = self.playlist_list.nearest(event.y)
+        bounds = self.playlist_list.bbox(index)
+        if bounds and bounds[1] <= event.y < bounds[1] + bounds[3]:
+            self._drag = (index, event.x, event.y, False, None)
+
+    def _drag_motion(self, event):
+        if not self._drag:
+            return
+        index, start_x, start_y, dragging, _ = self._drag
+        if not dragging and abs(event.x - start_x) + abs(event.y - start_y) < 5:
+            return
+        widget = self.playlist_list
+        if event.y < 10:
+            widget.yview_scroll(-1, "units")
+        elif event.y > widget.winfo_height() - 10:
+            widget.yview_scroll(1, "units")
+        row = widget.nearest(event.y)
+        bounds = widget.bbox(row)
+        if not bounds:
+            return "break"
+        after = event.y >= bounds[1] + bounds[3] / 2
+        gap = row + int(after)
+        marker_y = bounds[1] + (bounds[3] if after else 0)
+        self._drop_marker.place(x=0, y=max(0, marker_y), relwidth=1, height=2)
+        self._drop_marker.lift()
+        self._drag = (index, start_x, start_y, True, gap)
+        return "break"
+
+    def _drag_end(self, event):
+        drag = self._drag
+        self._cancel_drag()
+        if not drag or not drag[3]:
+            return
+        widget = self.playlist_list
+        if 0 <= event.x < widget.winfo_width() and 0 <= event.y < widget.winfo_height() and drag[4] is not None:
+            index, _, _, _, gap = drag
+            target = gap - int(gap > index)
+            self._move_playlist_row(index, target)
+        return "break"
+
+    def _cancel_drag(self, _event=None):
+        self._drag = None
+        self._drop_marker.place_forget()
 
     def edit_parts(self):
         indexes = self.playlist_list.curselection()
@@ -631,9 +691,13 @@ class ChartOrganizerApp:
         instrument = self.repository.instrument(self.instrument_var.get())
         if not instrument:
             return
+        for entry in self.playlist.entries:
+            entry.instrument_settings[self.active_instrument_id] = entry.optimize_for_kindle
         if self.playlist.id is not None:
-            self.repository.save_entry_settings(self.playlist.id, self.active_instrument_id, self.playlist.entries)
             self.playlist.entries = self.repository.load_entry_settings(self.playlist.id, instrument.id, self.playlist.entries)
+        else:
+            for entry in self.playlist.entries:
+                entry.optimize_for_kindle = entry.instrument_settings.get(instrument.id, True)
         self.active_instrument_id = instrument.id
         self.playlist.instrument_id = instrument.id
         self._refresh_song_lists()

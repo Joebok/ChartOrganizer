@@ -36,7 +36,7 @@ class PlaylistService:
         return resolved, unknown, ambiguous
 
     def add(self, playlist: Playlist, song: Song) -> None:
-        playlist.entries.append(PlaylistEntry(song.id, len(playlist.entries)))
+        playlist.entries.append(PlaylistEntry(song.id, len(playlist.entries), source_position=-1))
         playlist.dirty = True
 
     def remove(self, playlist: Playlist, index: int) -> None:
@@ -51,6 +51,14 @@ class PlaylistService:
             playlist.entries[index], playlist.entries[target] = playlist.entries[target], playlist.entries[index]
             self._renumber(playlist)
             playlist.dirty = True
+
+    def move_to(self, playlist: Playlist, index: int, target: int) -> bool:
+        if index == target or not (0 <= index < len(playlist.entries) and 0 <= target < len(playlist.entries)):
+            return False
+        playlist.entries.insert(target, playlist.entries.pop(index))
+        self._renumber(playlist)
+        playlist.dirty = True
+        return True
 
     @staticmethod
     def _renumber(playlist: Playlist) -> None:
